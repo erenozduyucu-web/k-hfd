@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beat Stüdyo</title>
+<style>
+:root{--bg:#14151a;--panel:#1d1f27;--line:#2c2f3b;--txt:#e9e6df;--dim:#8b8f9e;--acc:#ff8a3d;--acc2:#3dd6c6;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.4 "Segoe UI",system-ui,sans-serif;padding:16px;max-width:1100px;margin-inline:auto}
+h1{font:700 22px "Trebuchet MS","Segoe UI",sans-serif;margin:0 0 12px;letter-spacing:.5px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
+button{background:#2a2d38;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.on{background:var(--acc);color:#1a1208;border-color:var(--acc);font-weight:600}
+button.rec.on{background:#ff4d5e;border-color:#ff4d5e;color:#fff}
+input[type=number]{width:64px;background:#12131a;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit}
+label{display:flex;align-items:center;gap:6px;color:var(--dim)}
+input[type=range]{accent-color:var(--acc)}
+.main{display:grid;grid-template-columns:340px 1fr;gap:12px}
+@media(max-width:860px){.main{grid-template-columns:1fr}}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.box h2{font-size:14px;margin:0 0 8px;color:var(--dim);font-weight:600}
+.pads{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(5,74px);gap:8px}
+.pad{border:1px solid var(--line);background:#252835;border-radius:10px;padding:6px;display:flex;flex-direction:column;justify-content:space-between;cursor:pointer;user-select:none;transition:background .08s}
+.pad b{font-size:18px}.pad span{font-size:11px;color:var(--dim)}
+.pad.sel{border-color:var(--acc2)}
+.pad.hit{background:var(--acc);color:#1a1208}.pad.hit span{color:#3b2a14}
+.pad.drop{outline:2px dashed var(--acc2)}
+.pad.empty{visibility:hidden}
+.lib{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.lib button{padding:4px 9px;font-size:12px}
+.lib button.cur{border-color:var(--acc2);color:var(--acc2)}
+.hint{color:var(--dim);font-size:12px;margin:8px 0 0}
+.seq{overflow-x:auto}
+.row{display:grid;grid-template-columns:120px repeat(16,1fr);gap:3px;margin-bottom:3px;min-width:560px}
+.nm{font-size:12px;color:var(--dim);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;align-self:center;cursor:pointer}
+.nm.sel{color:var(--acc2)}
+.c{height:24px;border-radius:4px;background:#252835;border:1px solid transparent;cursor:pointer}
+.c.g{background:#2d3140}
+.c.x{background:var(--acc)}
+.c.cur{border-color:#fff}
+.hd .c{height:6px;background:#252835;cursor:default}.hd .c.cur{background:var(--acc2)}
+#drop{position:fixed;inset:0;background:#000c;display:none;align-items:center;justify-content:center;font-size:24px;z-index:9}
+</style>
+</head>
+<body>
+<h1>Beat Stüdyo</h1>
+
+<div class="bar">
+  <button id="play" class="on">▶ Başlat</button>
+  <button id="rec" class="rec">● Kayıt</button>
+  <button id="metro">Metronom</button>
+  <button id="arec" class="rec">⏺ Ses kaydı</button>
+  <label>BPM <input id="bpm" type="number" min="40" max="240" value="95"></label>
+  <input id="bpmr" type="range" min="40" max="240" value="95">
+  <label>Swing <input id="sw" type="range" min="0" max="60" value="0"></label>
+  <label>Ses <input id="vol" type="range" min="0" max="100" value="80"></label>
+  <button id="clear">Temizle</button>
+  <button id="wav">WAV indir</button>
+</div>
+
+<div class="main">
+  <div class="box">
+    <h2>Pad'ler (numpad tuşları)</h2>
+    <div class="pads" id="pads"></div>
+    <p class="hint" id="selinfo"></p>
+    <div class="lib" id="lib"></div>
+    <p class="hint">Kütüphaneden bir ses seç, seçili pad'e atanır. Kendi ses dosyanı (mp3, wav, ogg) pad'in üzerine ya da sayfanın herhangi bir yerine sürükle.</p>
+  </div>
+  <div class="box seq">
+    <h2>Sıralayıcı (16 adım) – Kayıt açıkken numpad'e basınca çalan adıma yazılır</h2>
+    <div class="row hd" id="hd"></div>
+    <div id="rows"></div>
+    <p class="hint">Kısayollar: Boşluk = başlat/durdur. Hücreye tıkla = aç/kapat. BPM kutusundan çıkmak için Enter'a bas.</p>
+  </div>
+</div>
+<div id="drop">Ses dosyasını bırak</div>
+
+<script>
+// ---------- Ses motoru ----------
+const $=s=>document.querySelector(s);
+let ac,master;
+function ensure(){
+  if(ac)return;
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor();
+  master=ac.createGain();master.gain.value=$('#vol').value/100;
+  master.connect(comp);comp.connect(ac.destination);
+  recDest=ac.createMediaStreamDestination();comp.connect(recDest);
+}
+let recDest,mr=null,chunks=[];
+const NZ=c=>{if(!c._n){const b=c.createBuffer(1,c.sampleRate,c.sampleRate),a=b.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1;c._n=b}return c._n};
+const G=(c,d,t,v,dur)=>{const g=c.createGain();g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);g.connect(d);return g};
+const O=(c,type,f1,f2,t,dur,out)=>{const o=c.createOscillator();o.type=type;o.frequency.setValueAtTime(f1,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+dur);o.connect(out);o.start(t);o.stop(t+dur+.05)};
+const NS=(c,t,dur,type,f,out)=>{const s=c.createBufferSource();s.buffer=NZ(c);const fl=c.createBiquadFilter();fl.type=type;fl.frequency.value=f;s.connect(fl);fl.connect(out);s.start(t);s.stop(t+dur+.05);return fl};
+
+const lib=[
+ {name:'Kick',fn:(c,d,t)=>O(c,'sine',150,45,t,.45,G(c,d,t,1,.45))},
+ {name:'Snare',fn:(c,d,t)=>{NS(c,t,.2,'highpass',1200,G(c,d,t,.8,.2));O(c,'triangle',200,120,t,.12,G(c,d,t,.5,.12))}},
+ {name:'Clap',fn:(c,d,t)=>{for(let i=0;i<3;i++)NS(c,t+i*.012,.02,'bandpass',1500,G(c,d,t+i*.012,.7,.02));NS(c,t+.036,.15,'bandpass',1500,G(c,d,t+.036,.7,.15))}},
+ {name:'Hat',fn:(c,d,t)=>NS(c,t,.05,'highpass',8000,G(c,d,t,.5,.05))},
+ {name:'Açık Hat',fn:(c,d,t)=>NS(c,t,.3,'highpass',7000,G(c,d,t,.5,.3))},
+ {name:'Tom',fn:(c,d,t)=>O(c,'sine',220,90,t,.3,G(c,d,t,.8,.3))},
+ {name:'Rim',fn:(c,d,t)=>{O(c,'square',900,500,t,.04,G(c,d,t,.3,.04));NS(c,t,.04,'highpass',3000,G(c,d,t,.3,.04))}},
+ {name:'Cowbell',fn:(c,d,t)=>{const f=c.createBiquadFilter();f.type='bandpass';f.frequency.value=700;f.connect(G(c,d,t,.5,.3));O(c,'square',540,0,t,.3,f);O(c,'square',800,0,t,.3,f)}},
+ {name:'Bas',fn:(c,d,t)=>{const f=c.createBiquadFilter();f.type='lowpass';f.frequency.value=300;f.connect(G(c,d,t,.7,.5));O(c,'sawtooth',55,0,t,.5,f)}},
+ {name:'Lazer',fn:(c,d,t)=>O(c,'sawtooth',2000,80,t,.25,G(c,d,t,.3,.25))},
+ {name:'Riser',fn:(c,d,t)=>{const g=c.createGain();g.gain.setValueAtTime(.01,t);g.gain.exponentialRampToValueAtTime(.6,t+.9);g.gain.linearRampToValueAtTime(0,t+1);g.connect(d);const f=NS(c,t,1,'bandpass',300,g);f.frequency.exponentialRampToValueAtTime(7000,t+1)}},
+ {name:'Perküsyon',fn:(c,d,t)=>O(c,'sine',700,250,t,.1,G(c,d,t,.6,.1))},
+ {name:'Pluck',fn:(c,d,t)=>{O(c,'triangle',440,0,t,.5,G(c,d,t,.5,.5));O(c,'sine',880,0,t,.3,G(c,d,t,.2,.3))}},
+ {name:'808 Boom',fn:(c,d,t)=>O(c,'sine',80,35,t,1,G(c,d,t,1,1.1))},
+ {name:'Gürültü',fn:(c,d,t)=>NS(c,t,.35,'lowpass',3000,G(c,d,t,.6,.35))}
+];
+function play(c,d,t,snd){
+  if(snd.buf){const s=c.createBufferSource();s.buffer=snd.buf;s.connect(d);s.start(t)}
+  else snd.fn(c,d,t);
+}
+
+// ---------- Pad'ler (numpad yerleşimi: satır, sütun, satır-span, sütun-span) ----------
+const pads=[
+ ['NumpadDivide','/',1,2,1,1,5],['NumpadMultiply','*',1,3,1,1,14],['NumpadSubtract','-',1,4,1,1,12],
+ ['Numpad7','7',2,1,1,1,6],['Numpad8','8',2,2,1,1,7],['Numpad9','9',2,3,1,1,11],['NumpadAdd','+',2,4,2,1,10],
+ ['Numpad4','4',3,1,1,1,3],['Numpad5','5',3,2,1,1,4],['Numpad6','6',3,3,1,1,5],
+ ['Numpad1','1',4,1,1,1,0],['Numpad2','2',4,2,1,1,1],['Numpad3','3',4,3,1,1,2],['NumpadEnter','Enter',4,4,2,1,9],
+ ['Numpad0','0',5,1,1,2,8],['NumpadDecimal','.',5,3,1,1,13]
+].map(a=>({code:a[0],key:a[1],gr:a[2],gc:a[3],rs:a[4],cs:a[5],si:a[6]}));
+
+const STEPS=16;
+let grid=pads.map(()=>Array(STEPS).fill(false));
+// Hazır başlangıç ritmi
+const p=k=>pads.findIndex(x=>x.key===k);
+[0,4,8,12].forEach(s=>grid[p('1')][s]=true);
+[4,12].forEach(s=>grid[p('2')][s]=true);
+[2,6,10,14].forEach(s=>grid[p('4')][s]=true);
+[0,10].forEach(s=>grid[p('0')][s]=true);
+
+let sel=p('1'),playing=false,rec=false,metro=false,step=0,nextT=0,timer=null,queue=[],curStep=0,curT=0;
+
+// ---------- Arayüz ----------
+const padEls=[],cells=[],names=[];
+pads.forEach((pd,i)=>{
+  const e=document.createElement('div');e.className='pad';
+  e.style.gridArea=`${pd.gr}/${pd.gc}/span ${pd.rs}/span ${pd.cs}`;
+  e.innerHTML=`<b>${pd.key}</b><span></span>`;
+  e.onpointerdown=()=>hit(i);
+  e.ondragover=ev=>{ev.preventDefault();e.classList.add('drop')};
+  e.ondragleave=()=>e.classList.remove('drop');
+  e.ondrop=async ev=>{ev.preventDefault();ev.stopPropagation();e.classList.remove('drop');$('#drop').style.display='none';
+    const n=await addFiles(ev.dataTransfer.files);if(n>=0){pd.si=n;sel=i;refresh();hit(i,true)}};
+  $('#pads').appendChild(e);padEls.push(e);
+});
+const hd=$('#hd');hd.innerHTML='<div></div>';
+for(let s=0;s<STEPS;s++){const c=document.createElement('div');c.className='c';c.dataset.s=s;hd.appendChild(c)}
+pads.forEach((pd,i)=>{
+  const r=document.createElement('div');r.className='row';
+  const nm=document.createElement('div');nm.className='nm';nm.onclick=()=>{sel=i;refresh();hit(i,true)};
+  r.appendChild(nm);names.push(nm);cells[i]=[];
+  for(let s=0;s<STEPS;s++){
+    const c=document.createElement('div');c.dataset.s=s;c.className='c'+(Math.floor(s/4)%2?' g':'');
+    c.onclick=()=>{grid[i][s]=!grid[i][s];paint()};
+    r.appendChild(c);cells[i][s]=c;
+  }
+  $('#rows').appendChild(r);
+});
+function paint(){
+  grid.forEach((row,i)=>row.forEach((v,s)=>cells[i][s].classList.toggle('x',v)));
+}
+function refresh(){
+  pads.forEach((pd,i)=>{
+    padEls[i].classList.toggle('sel',i===sel);
+    padEls[i].querySelector('span').textContent=lib[pd.si].name;
+    names[i].textContent=`${pd.key}  ${lib[pd.si].name}`;
+    names[i].classList.toggle('sel',i===sel);
+  });
+  $('#selinfo').textContent=`Seçili pad: ${pads[sel].key} (${lib[pads[sel].si].name})`;
+  const L=$('#lib');L.innerHTML='';
+  lib.forEach((s,n)=>{const b=document.createElement('button');b.textContent=s.name;
+    if(n===pads[sel].si)b.className='cur';
+    b.onclick=()=>{pads[sel].si=n;refresh();hit(sel,true)};L.appendChild(b)});
+}
+function hit(i,noRec){
+  ensure();ac.resume();
+  play(ac,master,ac.currentTime,lib[pads[i].si]);
+  sel=i;refresh();
+  padEls[i].classList.add('hit');setTimeout(()=>padEls[i].classList.remove('hit'),90);
+  if(rec&&playing&&!noRec){
+    const sd=60/bpm()/4;
+    let s=curStep;if(ac.currentTime-curT>sd/2)s=(s+1)%STEPS;
+    grid[i][s]=true;paint();
+  }
+}
+
+// ---------- Dosya yükleme ----------
+async function addFiles(files){
+  ensure();let last=-1;
+  for(const f of files){
+    if(!f.type.startsWith('audio')&&!/\.(mp3|wav|ogg|flac|m4a|aac)$/i.test(f.name))continue;
+    try{
+      const buf=await ac.decodeAudioData(await f.arrayBuffer());
+      lib.push({name:f.name.replace(/\.[^.]+$/,'').slice(0,14),buf});last=lib.length-1;
+    }catch(e){alert('Bu dosya açılamadı: '+f.name)}
+  }
+  refresh();return last;
+}
+let dragN=0;
+addEventListener('dragenter',e=>{e.preventDefault();dragN++;$('#drop').style.display='flex'});
+addEventListener('dragleave',()=>{if(--dragN<=0){dragN=0;$('#drop').style.display='none'}});
+addEventListener('dragover',e=>e.preventDefault());
+addEventListener('drop',async e=>{e.preventDefault();dragN=0;$('#drop').style.display='none';
+  const n=await addFiles(e.dataTransfer.files);if(n>=0){pads[sel].si=n;refresh();hit(sel,true)}});
+
+// ---------- Sıralayıcı ----------
+const bpm=()=>+$('#bpm').value||95;
+const sw=()=>$('#sw').value/100;
+function stepTime(s,t,sd){return t+(s%2?sw()*sd*.5:0)}
+function sched(s,t){
+  const sd=60/bpm()/4,tt=stepTime(s,t,sd);
+  queue.push({s,t:tt});
+  pads.forEach((pd,i)=>{if(grid[i][s])play(ac,master,tt,lib[pd.si])});
+  if(metro&&s%4===0)O(ac,'square',s===0?1500:1000,0,tt,.03,G(ac,master,tt,.15,.03));
+}
+function tick(){
+  while(nextT<ac.currentTime+.12){sched(step,nextT);nextT+=60/bpm()/4;step=(step+1)%STEPS}
+}
+function loop(){
+  if(ac&&playing){
+    while(queue.length&&queue[0].t<=ac.currentTime){const q=queue.shift();curStep=q.s;curT=q.t;
+      document.querySelectorAll('.c.cur').forEach(e=>e.classList.remove('cur'));
+      document.querySelectorAll(`[data-s="${q.s}"]`).forEach(e=>e.classList.add('cur'))}
+  }
+  requestAnimationFrame(loop);
+}
+function toggle(){
+  ensure();ac.resume();
+  playing=!playing;
+  $('#play').textContent=playing?'■ Durdur':'▶ Başlat';
+  $('#play').classList.toggle('on',!playing);
+  if(playing){step=0;nextT=ac.currentTime+.05;queue=[];timer=setInterval(tick,25)}
+  else{clearInterval(timer);queue=[];document.querySelectorAll('.c.cur').forEach(e=>e.classList.remove('cur'))}
+}
+
+// ---------- WAV dışa aktarma ----------
+async function exportWav(){
+  ensure();
+  const sd=60/bpm()/4,len=STEPS*sd+1.5,sr=44100;
+  const oc=new OfflineAudioContext(2,Math.ceil(len*sr),sr);
+  const comp=oc.createDynamicsCompressor(),m=oc.createGain();m.gain.value=master.gain.value;
+  m.connect(comp);comp.connect(oc.destination);
+  for(let s=0;s<STEPS;s++){const t=stepTime(s,s*sd,sd);pads.forEach((pd,i)=>{if(grid[i][s])play(oc,m,t,lib[pd.si])})}
+  saveWav(await oc.startRendering(),`beat_${bpm()}bpm.wav`);
+}
+function saveWav(out,name){
+  const sr=out.sampleRate;
+  const n=out.length,ch=out.numberOfChannels,buf=new ArrayBuffer(44+n*ch*2),v=new DataView(buf);
+  const w=(o,s)=>[...s].forEach((x,k)=>v.setUint8(o+k,x.charCodeAt(0)));
+  w(0,'RIFF');v.setUint32(4,36+n*ch*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);
+  v.setUint16(22,ch,true);v.setUint32(24,sr,true);v.setUint32(28,sr*ch*2,true);v.setUint16(32,ch*2,true);v.setUint16(34,16,true);
+  w(36,'data');v.setUint32(40,n*ch*2,true);
+  let o=44;const d=[...Array(ch).keys()].map(k=>out.getChannelData(k));
+  for(let i=0;i<n;i++)for(let k=0;k<ch;k++){const x=Math.max(-1,Math.min(1,d[k][i]));v.setInt16(o,x<0?x*32768:x*32767,true);o+=2}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buf],{type:'audio/wav'}));
+  a.download=name;a.click();
+}
+function toggleAudioRec(){
+  ensure();ac.resume();const b=$('#arec');
+  if(mr){mr.stop();return}
+  chunks=[];mr=new MediaRecorder(recDest.stream);
+  mr.ondataavailable=e=>chunks.push(e.data);
+  mr.onstop=async()=>{
+    mr=null;b.classList.remove('on');b.textContent='⏺ Ses kaydı';
+    try{const ab=await ac.decodeAudioData(await new Blob(chunks).arrayBuffer());
+      saveWav(ab,`kayit_${new Date().toISOString().slice(11,19).replace(/:/g,'-')}.wav`)}
+    catch(e){alert('Kayıt kaydedilemedi.')}
+  };
+  mr.start();b.classList.add('on');b.textContent='■ Kaydı bitir';
+}
+
+// ---------- Kontroller ----------
+$('#play').onclick=toggle;
+$('#rec').onclick=e=>{rec=!rec;e.currentTarget.classList.toggle('on',rec)};
+$('#metro').onclick=e=>{metro=!metro;e.currentTarget.classList.toggle('on',metro)};
+$('#clear').onclick=()=>{grid=pads.map(()=>Array(STEPS).fill(false));paint()};
+$('#wav').onclick=exportWav;
+$('#arec').onclick=toggleAudioRec;
+$('#bpm').oninput=e=>{$('#bpmr').value=e.target.value};
+$('#bpmr').oninput=e=>{$('#bpm').value=e.target.value};
+$('#bpmr').onpointerup=e=>e.target.blur();
+$('#sw').onpointerup=e=>e.target.blur();
+$('#vol').oninput=e=>{if(master)master.gain.value=e.target.value/100};
+$('#vol').onpointerup=e=>e.target.blur();
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(b)b.blur()});
+
+addEventListener('keydown',e=>{
+  if(e.target.tagName==='INPUT'&&e.target.type==='number'){if(e.code==='Enter'||e.code==='NumpadEnter'){e.preventDefault();e.target.blur()}return}
+  if(e.code==='Space'){e.preventDefault();if(!e.repeat)toggle();return}
+  const i=pads.findIndex(x=>x.code===e.code);
+  if(i>=0){e.preventDefault();if(!e.repeat)hit(i)}
+});
+
+paint();refresh();loop();
+</script>
+</body>
+</html>
